@@ -2,15 +2,31 @@
   "name": "NovaFlix Private Cinema",
   "short_name": "NovaFlix",
   "description": "Rạp phim cá nhân cao cấp chuẩn 1080p FHD với trợ lý AI Gemini và hiệu ứng Ambient Glow",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
+  "lang": "vi",
   "display": "standalone",
   "background_color": "#07080b",
   "theme_color": "#07080b",
   "icons": [
     {
-      "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
+      "src": "/icons/novaflix-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/novaflix-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/novaflix-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

@@ -13,7 +13,13 @@
   - **Chế độ 1 (Từ khóa):** Tra cứu tức thì tên phim, diễn viên, đạo diễn với Debounce & Autocomplete.
   - **Chế độ 2 (AI Semantic - Google Gemini):** Tìm theo cảm xúc, cốt truyện miêu tả bằng ngôn ngữ tự nhiên (Ví dụ: *"Phim du hành thời gian có plot twist bất ngờ"*).
 - 🛡️ **Private Cinema (Local-First):** Lược bỏ hoàn toàn bình luận mạng xã hội rườm rà. Lịch sử xem dở (từng giây) và danh sách yêu thích được lưu trực tiếp trên trình duyệt, không cần đăng ký tài khoản.
-- 📱 **Progressive Web App (PWA):** Tương thích mọi trình duyệt (Safari iOS, Chrome, Edge, Android, Smart TV), có thể bấm "Thêm vào màn hình chính" để mở full màn hình không viền như native app.
+- 📱 **Progressive Web App (PWA):** Có thể cài từ Chrome trên Android để mở NovaFlix bằng biểu tượng riêng, trong cửa sổ độc lập.
+
+### Cài NovaFlix trên Android
+
+1. Mở địa chỉ HTTPS của NovaFlix bằng Chrome trên điện thoại.
+2. Bấm **Cài app** trên thanh đầu trang. Nếu nút chưa hiện, mở menu **⋮** của Chrome, chọn **Cài đặt và tạo lối tắt** hoặc **Thêm vào màn hình chính**, rồi chọn **Cài đặt**.
+3. Mở **NovaFlix** từ biểu tượng trên điện thoại. Xem phim cần kết nối mạng.
 
 ---
 
