@@ -40,6 +40,9 @@ import { formatSecondsToTime } from "@/lib/utils";
 
 const PROGRESS_SAVE_INTERVAL_MS = 15_000;
 const CONTROLS_HIDE_DELAY_MS = 3_500;
+const DOUBLE_TAP_WINDOW_MS = 280;
+const DOUBLE_TAP_STREAK_WINDOW_MS = 650;
+const DOUBLE_TAP_FEEDBACK_MS = 700;
 const serverPreferences = { settings: DEFAULT_PLAYER_SETTINGS, isPipSupported: false };
 
 function subscribeToInitialPreferences() {
@@ -106,11 +109,13 @@ export default function CinePlayer({
   );
   const [settingsChanges, setSettingsChanges] = useState<Partial<PlayerSettings>>({});
   const {
-    volume: storedVolume, fitMode: storedFitMode, ambientGlow, audioBoost, playbackSpeed,
+    volume: storedVolume, fitMode: storedFitMode, seekSeconds: storedSeekSeconds,
+    ambientGlow, audioBoost, playbackSpeed,
     autoNextEpisode, autoSkipIntro, introDuration, autoSkipOutro, outroDuration, autoSkipAd, adDuration,
   } = { ...initialSettings, ...settingsChanges };
   const volume = storedVolume ?? 1;
   const fitMode = storedFitMode ?? "contain";
+  const seekSeconds = Math.max(1, Math.min(120, Math.round(storedSeekSeconds || 15)));
   const updateSettings = useCallback((changes: Partial<PlayerSettings>) => {
     setSettingsChanges((previous) => ({ ...previous, ...changes }));
     savePlayerSettings(changes);
@@ -128,12 +133,18 @@ export default function CinePlayer({
   const lastControlsActivityRef = useRef(0);
   const [showSettings, setShowSettings] = useState(false);
   const [showAdvancedTiming, setShowAdvancedTiming] = useState(false);
+  const [seekSecondsDraft, setSeekSecondsDraft] = useState<string | null>(null);
 
-  // Phản hồi cử chỉ chạm đúp (Double-tap to seek trên mobile/tablet)
-  const [doubleTapFeedback, setDoubleTapFeedback] = useState<"left" | "right" | null>(null);
+  // Phản hồi cử chỉ chạm đúp (Double-tap to seek trên mobile/tablet & desktop)
+  const [doubleTapFeedback, setDoubleTapFeedback] = useState<{
+    side: "left" | "right";
+    seconds: number;
+  } | null>(null);
   const doubleTapTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const singleTapTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const lastTapRef = useRef<{ time: number; x: number } | null>(null);
+  const lastTapRef = useRef<{ time: number; side: "left" | "center" | "right" } | null>(null);
+  const doubleTapStreakRef = useRef<{ side: "left" | "right"; seconds: number; time: number } | null>(null);
+  const lastPointerTypeRef = useRef<string>("mouse");
 
   // Subtitles
   const [customSubtitleUrl, setCustomSubtitleUrl] = useState<string | null>(null);
@@ -455,6 +466,12 @@ export default function CinePlayer({
     if (customSubtitleUrl) URL.revokeObjectURL(customSubtitleUrl);
   }, [customSubtitleUrl]);
 
+  useEffect(() => () => {
+    if (doubleTapTimeoutRef.current) clearTimeout(doubleTapTimeoutRef.current);
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+  }, []);
+
   // Bộ khuếch đại âm thanh Web Audio API (Boost 180%)
   const initAudioBooster = useCallback(() => {
     if (audioCtxRef.current || !videoRef.current) return;
@@ -532,8 +549,13 @@ export default function CinePlayer({
   }, [audioBoost, initAudioBooster]);
 
   const skipTime = useCallback((amount: number) => {
-    if (!videoRef.current) return;
-    videoRef.current.currentTime = Math.max(0, Math.min(duration, videoRef.current.currentTime + amount));
+    const video = videoRef.current;
+    if (!video) return;
+    const maxDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration;
+    const rawTarget = video.currentTime + amount;
+    const target = maxDur > 0 ? Math.max(0, Math.min(maxDur, rawTarget)) : Math.max(0, rawTarget);
+    video.currentTime = target;
+    setCurrentTime(Math.floor(target));
   }, [duration]);
 
   const toggleFullscreen = useCallback(async () => {
@@ -641,12 +663,12 @@ export default function CinePlayer({
         case "j":
         case "arrowleft":
           e.preventDefault();
-          skipTime(-10);
+          skipTime(-seekSeconds);
           break;
         case "l":
         case "arrowright":
           e.preventDefault();
-          skipTime(10);
+          skipTime(seekSeconds);
           break;
         case "b":
           e.preventDefault();
@@ -670,6 +692,7 @@ export default function CinePlayer({
     handleSkipAd,
     toggleFullscreen,
     skipTime,
+    seekSeconds,
     toggleAudioBoost,
     ambientGlow,
     updateSettings,
@@ -692,67 +715,85 @@ export default function CinePlayer({
     return () => clearTimeout(timer);
   }, [showControls, isPlaying, showSettings]);
 
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    lastPointerTypeRef.current = event.pointerType || "mouse";
+  };
+
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType !== "mouse") return;
     revealControls();
   };
 
-  // Cử chỉ chạm / Click thông minh: Double-tap không gây chớp nháy controls
+  // Cử chỉ chạm / Click thông minh: Double-tap trái/phải tua theo seekSeconds (cộng dồn khi chạm liên tiếp)
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest(".controls-interactive")) {
       return;
     }
 
     const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (!rect || rect.width <= 0) return;
 
     const clickX = e.clientX - rect.left;
     const width = rect.width;
+    const tapZone: "left" | "center" | "right" =
+      clickX < width * 0.38 ? "left" : clickX > width * 0.62 ? "right" : "center";
     const now = Date.now();
-    const isTouch = typeof window !== "undefined" && ("ontouchstart" in window || navigator.maxTouchPoints > 0);
+    const isTouch = lastPointerTypeRef.current !== "mouse";
 
-    // Kiểm tra chạm đúp (Double-tap trong vòng 280ms)
-    if (lastTapRef.current && now - lastTapRef.current.time < 280 && Math.abs(clickX - lastTapRef.current.x) < 90) {
-      if (singleTapTimerRef.current) {
-        clearTimeout(singleTapTimerRef.current);
-        singleTapTimerRef.current = null;
-      }
-      lastTapRef.current = null;
-
-      if (clickX < width * 0.38) {
-        // Chạm đúp bên trái -> Tua lùi 10s
-        skipTime(-10);
-        setDoubleTapFeedback("left");
-        if (doubleTapTimeoutRef.current) clearTimeout(doubleTapTimeoutRef.current);
-        doubleTapTimeoutRef.current = setTimeout(() => setDoubleTapFeedback(null), 650);
-        if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(25);
-        return;
-      } else if (clickX > width * 0.62) {
-        // Chạm đúp bên phải -> Tua tiến 10s
-        skipTime(10);
-        setDoubleTapFeedback("right");
-        if (doubleTapTimeoutRef.current) clearTimeout(doubleTapTimeoutRef.current);
-        doubleTapTimeoutRef.current = setTimeout(() => setDoubleTapFeedback(null), 650);
-        if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(25);
-        return;
-      }
+    if (singleTapTimerRef.current) {
+      clearTimeout(singleTapTimerRef.current);
+      singleTapTimerRef.current = null;
     }
 
-    lastTapRef.current = { time: now, x: clickX };
+    const isContinuingStreak =
+      tapZone !== "center" &&
+      doubleTapStreakRef.current !== null &&
+      doubleTapStreakRef.current.side === tapZone &&
+      now - doubleTapStreakRef.current.time < DOUBLE_TAP_STREAK_WINDOW_MS;
 
-    if (isTouch) {
-      // Nếu chạm vào 2 bên mép, delay 200ms để đợi double-tap; chạm ở giữa thì toggle ngay lập tức
-      if (clickX < width * 0.38 || clickX > width * 0.62) {
-        if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
-        singleTapTimerRef.current = setTimeout(() => {
-          setShowControls((prev) => !prev);
-        }, 200);
-      } else {
+    const isDoubleTap =
+      tapZone !== "center" &&
+      lastTapRef.current !== null &&
+      lastTapRef.current.side === tapZone &&
+      now - lastTapRef.current.time < DOUBLE_TAP_WINDOW_MS;
+
+    if (isContinuingStreak || isDoubleTap) {
+      lastTapRef.current = null;
+      const accumulatedSeconds =
+        (isContinuingStreak && doubleTapStreakRef.current ? doubleTapStreakRef.current.seconds : 0) +
+        seekSeconds;
+
+      skipTime(tapZone === "left" ? -seekSeconds : seekSeconds);
+      doubleTapStreakRef.current = { side: tapZone, seconds: accumulatedSeconds, time: now };
+      setDoubleTapFeedback({ side: tapZone, seconds: accumulatedSeconds });
+      if (doubleTapTimeoutRef.current) clearTimeout(doubleTapTimeoutRef.current);
+      doubleTapTimeoutRef.current = setTimeout(() => {
+        setDoubleTapFeedback(null);
+        doubleTapStreakRef.current = null;
+      }, DOUBLE_TAP_FEEDBACK_MS);
+      if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(25);
+      return;
+    }
+
+    lastTapRef.current = { time: now, side: tapZone };
+    doubleTapStreakRef.current = null;
+
+    const runSingleTapAction = () => {
+      if (isTouch) {
         setShowControls((prev) => !prev);
+      } else {
+        togglePlay();
+        revealControls();
       }
+    };
+
+    if (tapZone !== "center") {
+      singleTapTimerRef.current = setTimeout(() => {
+        singleTapTimerRef.current = null;
+        runSingleTapAction();
+      }, DOUBLE_TAP_WINDOW_MS);
     } else {
-      togglePlay();
-      revealControls();
+      runSingleTapAction();
     }
   };
 
@@ -767,10 +808,11 @@ export default function CinePlayer({
   return (
     <div
       ref={containerRef}
+      onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onClick={handleContainerClick}
       onFocusCapture={revealControls}
-      className={`cine-player relative w-full aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl group select-none cursor-pointer ${
+      className={`cine-player relative w-full aspect-video bg-black rounded-2xl overflow-hidden shadow-2xl group select-none touch-manipulation cursor-pointer ${
         isFullscreen ? "cine-player-fullscreen" : ""
       }`}
     >
@@ -855,20 +897,20 @@ export default function CinePlayer({
           )}
         </video>
 
-        {/* Hiệu ứng gợn sóng khi chạm đúp trên điện thoại (Double-Tap Ripple) */}
-        {doubleTapFeedback === "left" && (
-          <div className="absolute left-0 top-0 bottom-0 w-1/3 z-30 pointer-events-none flex items-center justify-center bg-white/5 rounded-r-full animate-in fade-in zoom-in-95 duration-200">
+        {/* Hiệu ứng gợn sóng khi chạm đúp (Double-Tap Ripple 15s) */}
+        {doubleTapFeedback?.side === "left" && (
+          <div className="absolute left-0 top-0 bottom-0 w-[38%] z-30 pointer-events-none flex items-center justify-center bg-white/10 rounded-r-full animate-in fade-in zoom-in-95 duration-200">
             <div className="flex flex-col items-center text-white drop-shadow-lg">
               <RotateCcw className="w-8 h-8 sm:w-10 sm:h-10 text-white fill-white/20 animate-pulse" />
-              <span className="text-xs sm:text-sm font-bold font-mono mt-1">-10s</span>
+              <span className="text-xs sm:text-sm font-bold font-mono mt-1">-{doubleTapFeedback.seconds}s</span>
             </div>
           </div>
         )}
-        {doubleTapFeedback === "right" && (
-          <div className="absolute right-0 top-0 bottom-0 w-1/3 z-30 pointer-events-none flex items-center justify-center bg-white/5 rounded-l-full animate-in fade-in zoom-in-95 duration-200">
+        {doubleTapFeedback?.side === "right" && (
+          <div className="absolute right-0 top-0 bottom-0 w-[38%] z-30 pointer-events-none flex items-center justify-center bg-white/10 rounded-l-full animate-in fade-in zoom-in-95 duration-200">
             <div className="flex flex-col items-center text-white drop-shadow-lg">
               <RotateCw className="w-8 h-8 sm:w-10 sm:h-10 text-white fill-white/20 animate-pulse" />
-              <span className="text-xs sm:text-sm font-bold font-mono mt-1">+10s</span>
+              <span className="text-xs sm:text-sm font-bold font-mono mt-1">+{doubleTapFeedback.seconds}s</span>
             </div>
           </div>
         )}
@@ -1122,20 +1164,20 @@ export default function CinePlayer({
                 </button>
               )}
 
-              {/* Tua lùi 10s */}
+              {/* Tua lùi */}
               <button
-                onClick={() => skipTime(-10)}
+                onClick={() => skipTime(-seekSeconds)}
                 className="inline-flex min-w-8 min-h-8 sm:min-w-9 sm:min-h-9 items-center justify-center p-1 hover:text-red-400 transition-colors cursor-pointer"
-                title="Lùi 10s (J)"
+                title={`Lùi ${seekSeconds}s (J)`}
               >
                 <RotateCcw className="w-4 h-4" />
               </button>
 
-              {/* Tua tiến 10s */}
+              {/* Tua tiến */}
               <button
-                onClick={() => skipTime(10)}
+                onClick={() => skipTime(seekSeconds)}
                 className="inline-flex min-w-8 min-h-8 sm:min-w-9 sm:min-h-9 items-center justify-center p-1 hover:text-red-400 transition-colors cursor-pointer"
-                title="Tiến 10s (L)"
+                title={`Tiến ${seekSeconds}s (L)`}
               >
                 <RotateCw className="w-4 h-4" />
               </button>
@@ -1367,6 +1409,79 @@ export default function CinePlayer({
                       }`}
                     >
                       {speed}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Mục 3: Số giây tua nhanh */}
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="font-bold text-zinc-200">Thời lượng tua nhanh:</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSeekSecondsDraft(null);
+                        updateSettings({ seekSeconds: Math.max(1, seekSeconds - 1) });
+                      }}
+                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 font-bold cursor-pointer"
+                      aria-label="Giảm 1 giây tua"
+                    >
+                      -
+                    </button>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      value={seekSecondsDraft ?? String(seekSeconds)}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setSeekSecondsDraft(raw);
+                        const val = Number.parseInt(raw, 10);
+                        if (!Number.isNaN(val) && val >= 1 && val <= 120) {
+                          updateSettings({ seekSeconds: val });
+                        }
+                      }}
+                      onBlur={() => {
+                        const val = Number.parseInt(seekSecondsDraft ?? "", 10);
+                        if (!Number.isNaN(val)) {
+                          updateSettings({ seekSeconds: Math.max(1, Math.min(120, val)) });
+                        }
+                        setSeekSecondsDraft(null);
+                      }}
+                      aria-label="Số giây tua"
+                      className="w-12 py-0.5 text-center rounded bg-zinc-900 text-white font-mono font-bold border border-white/10 focus:outline-none focus:border-red-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSeekSecondsDraft(null);
+                        updateSettings({ seekSeconds: Math.min(120, seekSeconds + 1) });
+                      }}
+                      className="w-6 h-6 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-white/10 font-bold cursor-pointer"
+                      aria-label="Tăng 1 giây tua"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[5, 10, 15, 30, 60].map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => {
+                        setSeekSecondsDraft(null);
+                        updateSettings({ seekSeconds: sec });
+                      }}
+                      className={`py-1.5 rounded-lg font-semibold transition-colors cursor-pointer ${
+                        seekSeconds === sec
+                          ? "bg-red-600 text-white shadow-md shadow-red-600/30"
+                          : "bg-zinc-900 text-zinc-400 hover:text-white border border-white/5"
+                      }`}
+                    >
+                      {sec}s
                     </button>
                   ))}
                 </div>

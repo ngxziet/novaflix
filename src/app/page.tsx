@@ -4,6 +4,7 @@ import {
   getMoviesByType,
   getMoviesByGenre,
   getMoviesByCountry,
+  getVietnameseSpotlight,
 } from "@/lib/movie-service";
 import HeroSpotlight from "@/components/home/HeroSpotlight";
 import MediaRow from "@/components/home/MediaRow";
@@ -13,15 +14,25 @@ import { FALLBACK_BLOCKBUSTERS } from "@/lib/constants";
 export const revalidate = 300;
 
 export default async function HomePage() {
-  const [trending, singleMovies, horrorMovies, koreanMovies, chineseMovies, animeMovies] =
-    await Promise.all([
-      getTrendingMovies(1),
-      getMoviesByType("phim-le", 1),
-      getMoviesByGenre("kinh-di", 1),
-      getMoviesByCountry("han-quoc", 1),
-      getMoviesByCountry("trung-quoc", 1),
-      getMoviesByType("hoat-hinh", 1),
-    ]);
+  const [
+    trending,
+    vietnameseShows,
+    tvShows,
+    singleMovies,
+    horrorMovies,
+    koreanMovies,
+    chineseMovies,
+    animeMovies,
+  ] = await Promise.all([
+    getTrendingMovies(1),
+    getVietnameseSpotlight(),
+    getMoviesByType("tv-shows", 1),
+    getMoviesByType("phim-le", 1),
+    getMoviesByGenre("kinh-di", 1),
+    getMoviesByCountry("han-quoc", 1),
+    getMoviesByCountry("trung-quoc", 1),
+    getMoviesByType("hoat-hinh", 1),
+  ]);
 
   const heroMovie = trending[0] || FALLBACK_BLOCKBUSTERS[0];
 
@@ -62,6 +73,22 @@ export default async function HomePage() {
         subtitle="Bản phát hành chuẩn 1080p Full HD nét nhất"
         movies={trending.slice(1, 15)}
         viewAllHref="/movies"
+      />
+
+      {/* Row: Phim & Show Việt Nam */}
+      <MediaRow
+        title="Phim & Show Việt Nam"
+        subtitle="Phim chiếu rạp, truyền hình, concert và chương trình giải trí Việt Nam"
+        movies={vietnameseShows.slice(0, 16)}
+        viewAllHref="/viet-nam"
+      />
+
+      {/* Row: TV Shows & Gameshow */}
+      <MediaRow
+        title="TV Shows & Gameshow"
+        subtitle="Chương trình truyền hình thực tế, gameshow và giải trí đặc sắc"
+        movies={tvShows.slice(0, 14)}
+        viewAllHref="/tv-shows"
       />
 
       {/* Row: Phim Kinh Dị & Giật Gân */}

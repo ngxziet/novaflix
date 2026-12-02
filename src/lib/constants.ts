@@ -14,6 +14,9 @@ export const GENRES = [
   { id: "hinh-su", name: "Tội Phạm - Hình Sự", icon: "🕵️" },
   { id: "hai-huoc", name: "Hài Hước", icon: "🍿" },
   { id: "chien-tranh", name: "Chiến Tranh", icon: "🎖️" },
+  { id: "am-nhac", name: "Âm Nhạc & Show", icon: "🎤" },
+  { id: "tai-lieu", name: "Tài Liệu", icon: "📽️" },
+  { id: "gia-dinh", name: "Gia Đình", icon: "🏠" },
 ];
 
 // Mẫu phim bom tấn chuẩn 1080p Full HD sẵn có

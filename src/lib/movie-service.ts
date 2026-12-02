@@ -45,6 +45,17 @@ function mapToMovieItem(raw: any): MovieItem {
   };
 }
 
+export type MovieListType = "phim-le" | "phim-bo" | "hoat-hinh" | "tv-shows" | "phim-chieu-rap";
+
+function dedupeMovies(items: MovieItem[]): MovieItem[] {
+  const seen = new Set<string>();
+  return items.filter((item) => {
+    if (!item.slug || seen.has(item.slug)) return false;
+    seen.add(item.slug);
+    return true;
+  });
+}
+
 export async function getTrendingMovies(page = 1): Promise<MovieItem[]> {
   try {
     const res = await fetch(`${PHIMAPI_BASE}/danh-sach/phim-moi-cap-nhat?page=${page}`, {
@@ -61,9 +72,20 @@ export async function getTrendingMovies(page = 1): Promise<MovieItem[]> {
   return FALLBACK_BLOCKBUSTERS;
 }
 
-export async function getMoviesByType(type: "phim-le" | "phim-bo" | "hoat-hinh", page = 1): Promise<MovieItem[]> {
+export async function getMoviesByType(
+  type: MovieListType,
+  page = 1,
+  country?: string,
+  limit = 24
+): Promise<MovieItem[]> {
   try {
-    const res = await fetch(`${PHIMAPI_BASE}/v1/api/danh-sach/${type}?page=${page}&limit=24`, {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    if (country) params.set("country", country);
+
+    const res = await fetch(`${PHIMAPI_BASE}/v1/api/danh-sach/${type}?${params.toString()}`, {
       next: { revalidate: 300 },
     });
     if (!res.ok) throw new Error(`Failed to fetch ${type}`);
@@ -74,12 +96,24 @@ export async function getMoviesByType(type: "phim-le" | "phim-bo" | "hoat-hinh",
   } catch (error) {
     console.warn(`Failed to fetch ${type}:`, error);
   }
+  if (country || type === "tv-shows" || type === "phim-chieu-rap") return [];
   return FALLBACK_BLOCKBUSTERS;
 }
 
-export async function getMoviesByGenre(genreSlug: string, page = 1): Promise<MovieItem[]> {
+export async function getMoviesByGenre(
+  genreSlug: string,
+  page = 1,
+  country?: string,
+  limit = 24
+): Promise<MovieItem[]> {
   try {
-    const res = await fetch(`${PHIMAPI_BASE}/v1/api/the-loai/${genreSlug}?page=${page}&limit=24`, {
+    const params = new URLSearchParams({
+      page: String(page),
+      limit: String(limit),
+    });
+    if (country) params.set("country", country);
+
+    const res = await fetch(`${PHIMAPI_BASE}/v1/api/the-loai/${genreSlug}?${params.toString()}`, {
       next: { revalidate: 300 },
     });
     if (!res.ok) throw new Error(`Failed to fetch genre ${genreSlug}`);
@@ -90,12 +124,13 @@ export async function getMoviesByGenre(genreSlug: string, page = 1): Promise<Mov
   } catch (error) {
     console.warn(`Failed to fetch genre ${genreSlug}:`, error);
   }
+  if (country) return [];
   return FALLBACK_BLOCKBUSTERS;
 }
 
-export async function getMoviesByCountry(countrySlug: string, page = 1): Promise<MovieItem[]> {
+export async function getMoviesByCountry(countrySlug: string, page = 1, limit = 24): Promise<MovieItem[]> {
   try {
-    const res = await fetch(`${PHIMAPI_BASE}/v1/api/quoc-gia/${countrySlug}?page=${page}&limit=24`, {
+    const res = await fetch(`${PHIMAPI_BASE}/v1/api/quoc-gia/${countrySlug}?page=${page}&limit=${limit}`, {
       next: { revalidate: 300 },
     });
     if (!res.ok) throw new Error(`Failed to fetch country ${countrySlug}`);
@@ -106,7 +141,25 @@ export async function getMoviesByCountry(countrySlug: string, page = 1): Promise
   } catch (error) {
     console.warn(`Failed to fetch country ${countrySlug}:`, error);
   }
+  if (countrySlug === "viet-nam") return [];
   return FALLBACK_BLOCKBUSTERS;
+}
+
+export async function getVietnameseProgramsAndShows(page = 1): Promise<MovieItem[]> {
+  const [vnTvShows, vnMusicShows, vnDocs] = await Promise.all([
+    getMoviesByType("tv-shows", page, "viet-nam", 12),
+    getMoviesByGenre("am-nhac", page, "viet-nam", 12),
+    getMoviesByGenre("tai-lieu", page, "viet-nam", 12),
+  ]);
+  return dedupeMovies([...vnTvShows, ...vnMusicShows, ...vnDocs]);
+}
+
+export async function getVietnameseSpotlight(): Promise<MovieItem[]> {
+  const [programs, vnAll] = await Promise.all([
+    getVietnameseProgramsAndShows(1),
+    getMoviesByCountry("viet-nam", 1, 24),
+  ]);
+  return dedupeMovies([...programs.slice(0, 8), ...vnAll]);
 }
 
 export async function searchMoviesByKeyword(keyword: string): Promise<MovieItem[]> {

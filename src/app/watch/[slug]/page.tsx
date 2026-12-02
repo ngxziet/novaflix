@@ -164,8 +164,12 @@ export default async function WatchPage({ params, searchParams }: WatchPageProps
               <kbd className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-200 border border-white/10">F</kbd>
             </div>
             <div className="flex items-center justify-between py-1 border-b border-white/5">
-              <span>Tua Lùi / Tiến 10s</span>
+              <span>Tua Lùi / Tiến (mặc định 15s)</span>
               <kbd className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-200 border border-white/10">J / L</kbd>
+            </div>
+            <div className="flex items-center justify-between py-1 border-b border-white/5">
+              <span>Chạm đúp trái / phải tua nhanh</span>
+              <kbd className="px-2 py-0.5 rounded bg-zinc-800 text-zinc-200 border border-white/10">2x Tap</kbd>
             </div>
             <div className="flex items-center justify-between py-1 border-b border-white/5">
               <span>Tắt tiếng</span>

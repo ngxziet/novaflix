@@ -23,6 +23,7 @@ export interface PlayerSettings {
   adDuration: number; // Thời lượng quảng cáo đầu video (giây, vd: 30)
   volume: number; // 0 to 1
   fitMode: "contain" | "cover"; // Chứa trọn hoặc lấp đầy khung hình
+  seekSeconds: number; // Số giây tua khi double-tap, bấm nút tua hoặc phím J/L
 }
 
 export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
@@ -42,6 +43,7 @@ export const DEFAULT_PLAYER_SETTINGS: PlayerSettings = {
   adDuration: 30,
   volume: 1.0,
   fitMode: "contain",
+  seekSeconds: 15,
 };
 
 // --- QUẢN LÝ TIẾN TRÌNH XEM THEO TỪNG TẬP (PER-EPISODE) ---

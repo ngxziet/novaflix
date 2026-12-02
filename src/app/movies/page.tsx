@@ -39,6 +39,18 @@ export default async function MoviesPage() {
         {/* Quick Category Filters */}
         <div className="flex items-center gap-2 overflow-x-auto no-scrollbar py-1">
           <Link
+            href="/viet-nam"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-red-600/20 text-red-300 hover:text-white border border-red-500/30 whitespace-nowrap hover:bg-red-600/30 transition-all"
+          >
+            Show &amp; Phim VN
+          </Link>
+          <Link
+            href="/tv-shows"
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 text-zinc-300 hover:text-white border border-white/10 whitespace-nowrap hover:bg-zinc-800 transition-all"
+          >
+            TV Shows
+          </Link>
+          <Link
             href="/the-loai/kinh-di"
             className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-zinc-900 text-zinc-300 hover:text-white border border-white/10 whitespace-nowrap hover:bg-zinc-800 transition-all"
           >

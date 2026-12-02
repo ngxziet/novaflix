@@ -21,6 +21,9 @@ const GENRE_NAMES: Record<string, string> = {
   "phieu-luu": "Phim Phiêu Lưu Kỳ Thú",
   "chien-tranh": "Phim Chiến Tranh & Quân Sự",
   "hoat-hinh": "Phim Hoạt Hình & Anime",
+  "am-nhac": "Chương Trình Âm Nhạc & Concert",
+  "tai-lieu": "Phim Tài Liệu & Khám Phá",
+  "gia-dinh": "Phim Gia Đình",
 };
 
 export const revalidate = 300;
