@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
-import { Film, Search, Bookmark, Tv, Clapperboard, MonitorPlay, Compass, Sparkles, Radio } from "lucide-react";
+import { Film, Search, Bookmark, Tv, Clapperboard, MonitorPlay, Sparkles, Radio } from "lucide-react";
 import InstallAppButton from "./InstallAppButton";
 
 export default function Navbar() {
@@ -29,8 +29,6 @@ export default function Navbar() {
     { href: "/viet-nam", label: "Show & Phim VN", icon: Sparkles },
     { href: "/tv-shows", label: "TV Shows", icon: Radio },
     { href: "/anime", label: "Hoạt Hình", icon: MonitorPlay },
-    { href: "/quoc-gia/han-quoc", label: "Phim Hàn", icon: Compass },
-    { href: "/quoc-gia/trung-quoc", label: "Phim Trung", icon: Compass },
     { href: "/my-vault", label: "Kho Phim", icon: Bookmark },
   ];
 
@@ -61,21 +59,21 @@ export default function Navbar() {
           </Link>
 
           {/* Desktop Nav Links */}
-          <nav className="hidden lg:flex flex-wrap items-center gap-1">
+          <nav className="hidden lg:flex min-w-0 flex-nowrap items-center gap-0.5 xl:gap-1 overflow-x-auto no-scrollbar">
             {navLinks.map((link) => {
               const Icon = link.icon;
-              const isActive = pathname === link.href;
+              const isActive = pathname === link.href || (link.href !== "/" && pathname.startsWith(`${link.href}/`));
               return (
                 <Link
                   key={link.href}
                   href={link.href}
-                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
+                  className={`flex shrink-0 items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                     isActive
                       ? "text-white bg-white/15 shadow-sm"
                       : "text-zinc-400 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   {link.label}
                 </Link>
               );
@@ -83,15 +81,15 @@ export default function Navbar() {
           </nav>
         </div>
 
-        <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 flex-shrink-0">
           <InstallAppButton />
           <button
             onClick={handleOpenSearch}
-            className="flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 text-xs font-semibold transition-all cursor-pointer shadow-sm"
+            className="flex h-11 lg:h-9 items-center gap-2 px-3 xl:px-3.5 rounded-lg bg-zinc-900/90 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/10 text-xs font-semibold transition-all cursor-pointer shadow-sm"
             title="Tìm kiếm phim (Ctrl+K)"
           >
-            <Search className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="hidden sm:inline">Tìm kiếm phim...</span>
+            <Search className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+            <span className="hidden sm:inline lg:hidden xl:inline whitespace-nowrap">Tìm kiếm phim...</span>
             <kbd className="hidden md:inline text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-white/10">⌘K</kbd>
           </button>
         </div>
