@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Radio, ChevronLeft, ChevronRight } from "lucide-react";
-import { getMoviesByType } from "@/lib/movie-service";
+import { getMoviesByType, getVietnameseProgramsAndShows } from "@/lib/movie-service";
 import MovieCard from "@/components/home/MovieCard";
 
 export const metadata = {
@@ -27,7 +27,10 @@ const COUNTRY_FILTERS = [
 export default async function TvShowsPage({ searchParams }: PageProps) {
   const { country = "", page: rawPage } = await searchParams;
   const currentPage = Math.max(1, Number.parseInt(rawPage || "1", 10) || 1);
-  const movies = await getMoviesByType("tv-shows", currentPage, country || undefined, 24);
+  const movies =
+    country === "viet-nam"
+      ? await getVietnameseProgramsAndShows(currentPage)
+      : await getMoviesByType("tv-shows", currentPage, country || undefined, 24);
 
   const buildHref = (nextCountry: string, page: number) => {
     const params = new URLSearchParams();

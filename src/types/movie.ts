@@ -26,6 +26,7 @@ export interface Episode {
   streamUrl: string; // Link m3u8 chuẩn HLS
   backupStreamUrl?: string;
   embedUrl?: string;
+  youtubeVideoId?: string;
   quality: VideoQuality;
 }
 

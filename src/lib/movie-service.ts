@@ -1,6 +1,12 @@
 import { MovieItem, MovieDetail, Episode, VideoQuality } from "@/types/movie";
 import { FALLBACK_BLOCKBUSTERS, TEARS_OF_STEEL_1080P_HLS } from "./constants";
 import { cleanHtmlTags } from "./utils";
+import {
+  getCuratedVnShowDetail,
+  getCuratedVnShowItems,
+  isCuratedVnShowSlug,
+  searchCuratedVnShows,
+} from "./vn-shows";
 
 const PHIMAPI_BASE = "https://phimapi.com";
 const PHIMIMG_BASE = "https://phimimg.com";
@@ -60,6 +66,7 @@ export async function getTrendingMovies(page = 1): Promise<MovieItem[]> {
   try {
     const res = await fetch(`${PHIMAPI_BASE}/danh-sach/phim-moi-cap-nhat?page=${page}`, {
       next: { revalidate: 300 },
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw new Error("Failed to fetch trending");
     const data = await res.json();
@@ -87,6 +94,7 @@ export async function getMoviesByType(
 
     const res = await fetch(`${PHIMAPI_BASE}/v1/api/danh-sach/${type}?${params.toString()}`, {
       next: { revalidate: 300 },
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw new Error(`Failed to fetch ${type}`);
     const data = await res.json();
@@ -115,6 +123,7 @@ export async function getMoviesByGenre(
 
     const res = await fetch(`${PHIMAPI_BASE}/v1/api/the-loai/${genreSlug}?${params.toString()}`, {
       next: { revalidate: 300 },
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw new Error(`Failed to fetch genre ${genreSlug}`);
     const data = await res.json();
@@ -132,6 +141,7 @@ export async function getMoviesByCountry(countrySlug: string, page = 1, limit = 
   try {
     const res = await fetch(`${PHIMAPI_BASE}/v1/api/quoc-gia/${countrySlug}?page=${page}&limit=${limit}`, {
       next: { revalidate: 300 },
+      signal: AbortSignal.timeout(6000),
     });
     if (!res.ok) throw new Error(`Failed to fetch country ${countrySlug}`);
     const data = await res.json();
@@ -146,24 +156,28 @@ export async function getMoviesByCountry(countrySlug: string, page = 1, limit = 
 }
 
 export async function getVietnameseProgramsAndShows(page = 1): Promise<MovieItem[]> {
+  const curated = page === 1 ? getCuratedVnShowItems() : [];
   const [vnTvShows, vnMusicShows, vnDocs] = await Promise.all([
     getMoviesByType("tv-shows", page, "viet-nam", 12),
     getMoviesByGenre("am-nhac", page, "viet-nam", 12),
     getMoviesByGenre("tai-lieu", page, "viet-nam", 12),
   ]);
-  return dedupeMovies([...vnTvShows, ...vnMusicShows, ...vnDocs]);
+  return dedupeMovies([...curated, ...vnTvShows, ...vnMusicShows, ...vnDocs]);
 }
 
 export async function getVietnameseSpotlight(): Promise<MovieItem[]> {
+  const curated = getCuratedVnShowItems();
   const [programs, vnAll] = await Promise.all([
     getVietnameseProgramsAndShows(1),
     getMoviesByCountry("viet-nam", 1, 24),
   ]);
-  return dedupeMovies([...programs.slice(0, 8), ...vnAll]);
+  return dedupeMovies([...curated.slice(0, 10), ...programs.slice(0, 6), ...vnAll]);
 }
 
 export async function searchMoviesByKeyword(keyword: string): Promise<MovieItem[]> {
   if (!keyword.trim()) return [];
+  const curatedMatches = searchCuratedVnShows(keyword);
+
   try {
     const encoded = encodeURIComponent(keyword.trim());
     const res = await fetch(`${PHIMAPI_BASE}/v1/api/tim-kiem?keyword=${encoded}&limit=20`, {
@@ -172,23 +186,28 @@ export async function searchMoviesByKeyword(keyword: string): Promise<MovieItem[
     if (!res.ok) throw new Error("Search request failed");
     const data = await res.json();
     if (data?.data?.items && Array.isArray(data.data.items)) {
-      return data.data.items.map(mapToMovieItem);
+      return dedupeMovies([...curatedMatches, ...data.data.items.map(mapToMovieItem)]);
     }
   } catch (error) {
     console.warn("Search API failed, searching local fallback:", error);
   }
 
-  // Tìm kiếm cục bộ trong danh sách fallback
+  // Tìm kiếm cục bộ trong danh sách show & fallback
   const lower = keyword.toLowerCase();
-  return FALLBACK_BLOCKBUSTERS.filter(
+  const fallbackMatches = FALLBACK_BLOCKBUSTERS.filter(
     (m) =>
       m.title.toLowerCase().includes(lower) ||
       m.originalTitle?.toLowerCase().includes(lower) ||
       m.genres.some((g) => g.toLowerCase().includes(lower))
   );
+  return dedupeMovies([...curatedMatches, ...fallbackMatches]);
 }
 
 export async function getMovieDetail(slug: string): Promise<MovieDetail | null> {
+  if (isCuratedVnShowSlug(slug)) {
+    return getCuratedVnShowDetail(slug);
+  }
+
   try {
     const res = await fetch(`${PHIMAPI_BASE}/phim/${slug}`, {
       next: { revalidate: 300 },

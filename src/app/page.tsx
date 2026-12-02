@@ -4,7 +4,7 @@ import {
   getMoviesByType,
   getMoviesByGenre,
   getMoviesByCountry,
-  getVietnameseSpotlight,
+  getVietnameseProgramsAndShows,
 } from "@/lib/movie-service";
 import HeroSpotlight from "@/components/home/HeroSpotlight";
 import MediaRow from "@/components/home/MediaRow";
@@ -17,6 +17,7 @@ export default async function HomePage() {
   const [
     trending,
     vietnameseShows,
+    vietnameseMovies,
     tvShows,
     singleMovies,
     horrorMovies,
@@ -25,7 +26,8 @@ export default async function HomePage() {
     animeMovies,
   ] = await Promise.all([
     getTrendingMovies(1),
-    getVietnameseSpotlight(),
+    getVietnameseProgramsAndShows(1),
+    getMoviesByCountry("viet-nam", 1),
     getMoviesByType("tv-shows", 1),
     getMoviesByType("phim-le", 1),
     getMoviesByGenre("kinh-di", 1),
@@ -75,11 +77,19 @@ export default async function HomePage() {
         viewAllHref="/movies"
       />
 
-      {/* Row: Phim & Show Việt Nam */}
+      {/* Row: Show Thực Tế & Giải Trí Việt Nam */}
       <MediaRow
-        title="Phim & Show Việt Nam"
-        subtitle="Phim chiếu rạp, truyền hình, concert và chương trình giải trí Việt Nam"
-        movies={vietnameseShows.slice(0, 16)}
+        title="Show Thực Tế & Giải Trí Việt Nam"
+        subtitle="Gia Đình Haha, 2 Ngày 1 Đêm, Anh Trai Vượt Ngàn Chông Gai, Say Hi, Running Man VN..."
+        movies={vietnameseShows.slice(0, 18)}
+        viewAllHref="/viet-nam?tab=show"
+      />
+
+      {/* Row: Phim Việt Nam Tuyển Chọn */}
+      <MediaRow
+        title="Phim Việt Nam Tuyển Chọn"
+        subtitle="Phim chiếu rạp, phim bộ truyền hình Việt Nam mới nhất"
+        movies={vietnameseMovies.slice(0, 14)}
         viewAllHref="/viet-nam"
       />
 

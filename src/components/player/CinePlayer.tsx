@@ -26,6 +26,7 @@ import {
   ChevronUp,
   PictureInPicture2,
   Tv,
+  ExternalLink,
 } from "lucide-react";
 import { Episode, MovieItem } from "@/types/movie";
 import {
@@ -44,6 +45,82 @@ const DOUBLE_TAP_WINDOW_MS = 280;
 const DOUBLE_TAP_STREAK_WINDOW_MS = 650;
 const DOUBLE_TAP_FEEDBACK_MS = 700;
 const serverPreferences = { settings: DEFAULT_PLAYER_SETTINGS, isPipSupported: false };
+
+interface YTPlayerInstance {
+  playVideo: () => void;
+  pauseVideo: () => void;
+  seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
+  getCurrentTime: () => number;
+  getDuration: () => number;
+  setVolume: (volume: number) => void;
+  mute: () => void;
+  unMute: () => void;
+  setPlaybackRate: (suggestedRate: number) => void;
+  destroy: () => void;
+}
+
+interface YTNamespace {
+  Player: new (
+    element: HTMLElement,
+    options: {
+      width?: string | number;
+      height?: string | number;
+      videoId: string;
+      playerVars?: Record<string, string | number>;
+      events?: {
+        onReady?: () => void;
+        onStateChange?: (event: { data: number }) => void;
+        onError?: (event: { data: number }) => void;
+      };
+    }
+  ) => YTPlayerInstance;
+}
+
+declare global {
+  interface Window {
+    YT?: YTNamespace;
+    onYouTubeIframeAPIReady?: () => void;
+  }
+}
+
+let ytApiPromise: Promise<YTNamespace> | null = null;
+
+function loadYouTubeIframeApi(): Promise<YTNamespace> {
+  if (typeof window === "undefined") {
+    return Promise.reject(new Error("Window is unavailable"));
+  }
+  if (window.YT?.Player) {
+    return Promise.resolve(window.YT);
+  }
+  if (ytApiPromise) return ytApiPromise;
+
+  ytApiPromise = new Promise<YTNamespace>((resolve, reject) => {
+    const previousCallback = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = () => {
+      previousCallback?.();
+      if (window.YT?.Player) {
+        resolve(window.YT);
+      } else {
+        ytApiPromise = null;
+        reject(new Error("YouTube IFrame API failed to initialize"));
+      }
+    };
+
+    const existingScript = document.querySelector<HTMLScriptElement>('script[src="https://www.youtube.com/iframe_api"]');
+    if (!existingScript) {
+      const script = document.createElement("script");
+      script.src = "https://www.youtube.com/iframe_api";
+      script.async = true;
+      script.onerror = () => {
+        ytApiPromise = null;
+        reject(new Error("Failed to load YouTube IFrame API"));
+      };
+      document.head.appendChild(script);
+    }
+  });
+
+  return ytApiPromise;
+}
 
 function subscribeToInitialPreferences() {
   return () => {};
@@ -79,6 +156,10 @@ export default function CinePlayer({
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const ytHostRef = useRef<HTMLDivElement>(null);
+  const ytPlayerRef = useRef<YTPlayerInstance | null>(null);
+  const ytPlayCheckTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const isYoutube = Boolean(episode.youtubeVideoId);
   const isPageVisible = useSyncExternalStore(
     subscribeToVisibility,
     () => !document.hidden,
@@ -164,6 +245,9 @@ export default function CinePlayer({
   // Overlay chuyển tập / phim tiếp theo & Đếm ngược
   const [showNextOverlay, setShowNextOverlay] = useState(false);
   const [countdown, setCountdown] = useState<number | null>(null);
+  const [ytHasStarted, setYtHasStarted] = useState(false);
+  const [ytDirectTapNeeded, setYtDirectTapNeeded] = useState(false);
+  const [ytError, setYtError] = useState<string | null>(null);
   const sourceId = `${movieSlug}:${episode.slug}:${episode.streamUrl}`;
   const [previousSourceId, setPreviousSourceId] = useState(sourceId);
   if (sourceId !== previousSourceId) {
@@ -175,6 +259,9 @@ export default function CinePlayer({
     setShowControls(true);
     setShowNextOverlay(false);
     setCountdown(null);
+    setYtHasStarted(false);
+    setYtDirectTapNeeded(false);
+    setYtError(null);
   }
 
   // Refs cờ đánh dấu đã auto-skip trong tập hiện tại
@@ -246,42 +333,70 @@ export default function CinePlayer({
     return () => clearTimeout(timer);
   }, [countdown, goToNext, isPageVisible]);
 
+  const getMediaTime = useCallback((): number => {
+    if (isYoutube) {
+      return ytPlayerRef.current?.getCurrentTime() ?? currentTime;
+    }
+    return videoRef.current?.currentTime ?? 0;
+  }, [isYoutube, currentTime]);
+
+  const getMediaDuration = useCallback((): number => {
+    if (isYoutube) {
+      const ytDur = ytPlayerRef.current?.getDuration() ?? 0;
+      return ytDur > 0 ? ytDur : duration;
+    }
+    const vidDur = videoRef.current?.duration;
+    return vidDur && Number.isFinite(vidDur) && vidDur > 0 ? vidDur : duration;
+  }, [isYoutube, duration]);
+
+  const seekMediaTo = useCallback((targetSeconds: number) => {
+    const maxDur = getMediaDuration();
+    const clamped = maxDur > 0 ? Math.max(0, Math.min(maxDur, targetSeconds)) : Math.max(0, targetSeconds);
+    if (isYoutube) {
+      ytPlayerRef.current?.seekTo(clamped, true);
+      setCurrentTime(Math.floor(clamped));
+      return;
+    }
+    if (videoRef.current) {
+      videoRef.current.currentTime = clamped;
+      setCurrentTime(Math.floor(clamped));
+    }
+  }, [getMediaDuration, isYoutube]);
+
   // Bỏ qua quảng cáo (Skip Ad)
   const handleSkipAd = useCallback(() => {
-    if (!videoRef.current) return;
-    const target = Math.min(duration || 99999, videoRef.current.currentTime + adDuration);
-    videoRef.current.currentTime = target;
-    setCurrentTime(target);
+    const target = Math.min(getMediaDuration() || 99999, getMediaTime() + adDuration);
+    seekMediaTo(target);
     showToast("Đã bỏ qua quảng cáo");
     if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(30);
-  }, [adDuration, duration, showToast]);
+  }, [adDuration, getMediaDuration, getMediaTime, seekMediaTo, showToast]);
 
   // Bỏ qua đoạn mở đầu (Skip Intro)
   const handleSkipIntro = useCallback(() => {
-    if (!videoRef.current) return;
-    const target = videoRef.current.currentTime < introDuration ? introDuration : videoRef.current.currentTime + introDuration;
-    const finalTime = Math.min(duration || 99999, target);
-    videoRef.current.currentTime = finalTime;
-    setCurrentTime(finalTime);
+    const cur = getMediaTime();
+    const target = cur < introDuration ? introDuration : cur + introDuration;
+    const finalTime = Math.min(getMediaDuration() || 99999, target);
+    seekMediaTo(finalTime);
     showToast("Đã bỏ qua đoạn mở đầu");
     if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(30);
-  }, [introDuration, duration, showToast]);
+  }, [introDuration, getMediaDuration, getMediaTime, seekMediaTo, showToast]);
 
   // Bỏ qua đoạn kết thúc (Skip Ending)
   const handleSkipEnding = useCallback(() => {
+    const total = getMediaDuration();
     if (hasNextEp || nextMovie) {
       startNextCountdown();
-    } else if (videoRef.current && duration > 0) {
-      videoRef.current.currentTime = duration;
+    } else if (total > 0) {
+      seekMediaTo(total);
       showToast("Đã đến phần kết thúc");
     }
     if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(30);
-  }, [hasNextEp, nextMovie, duration, startNextCountdown, showToast]);
+  }, [hasNextEp, nextMovie, getMediaDuration, seekMediaTo, startNextCountdown, showToast]);
 
   // Bật/tắt Picture-in-Picture
   const togglePip = useCallback(async () => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || isYoutube) return;
     try {
       if (document.pictureInPictureElement) {
         await document.exitPictureInPicture();
@@ -291,10 +406,11 @@ export default function CinePlayer({
     } catch {
       showToast("Trình duyệt không cho phép mở cửa sổ thu nhỏ");
     }
-  }, [showToast]);
+  }, [isYoutube, showToast]);
 
-  // Lưu định kỳ khi đang phát và lưu lần cuối trước khi rời tập.
+  // Lưu định kỳ khi đang phát và lưu lần cuối trước khi rời tập (HLS/MP4).
   useEffect(() => {
+    if (isYoutube) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -342,10 +458,11 @@ export default function CinePlayer({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", saveProgress);
     };
-  }, [movieSlug, movieTitle, posterUrl, episode.name, episode.slug, episode.streamUrl]);
+  }, [isYoutube, movieSlug, movieTitle, posterUrl, episode.name, episode.slug, episode.streamUrl]);
 
   // Thiết lập luồng phát Video (HLS.js tối ưu chống giật & khôi phục đúng tập)
   useEffect(() => {
+    if (isYoutube) return;
     const video = videoRef.current;
     if (!video) return;
 
@@ -446,21 +563,203 @@ export default function CinePlayer({
         video.load();
       }
     };
-  }, [episode.streamUrl, episode.slug, movieSlug, showToast]);
+  }, [isYoutube, episode.streamUrl, episode.slug, movieSlug, showToast]);
+
+  // Thiết lập trình phát YouTube IFrame API cho kho Show Việt Nam
+  useEffect(() => {
+    if (!isYoutube || !episode.youtubeVideoId) return;
+    const host = ytHostRef.current;
+    if (!host) return;
+
+    let cancelled = false;
+    let hasPlayed = false;
+    let lastSavedTime = -1;
+    let lastSavedAt = performance.now();
+    let pollTimer: NodeJS.Timeout | null = null;
+    hasAutoSkippedOutroRef.current = false;
+
+    const saveYtProgress = () => {
+      const player = ytPlayerRef.current;
+      if (!player || !hasPlayed) return;
+      const time = Math.floor(player.getCurrentTime() || 0);
+      const length = Math.floor(player.getDuration() || 0);
+      if (time <= 5 || !Number.isFinite(length) || length <= 0 || time === lastSavedTime) return;
+
+      saveWatchProgress({
+        movieId: movieSlug,
+        slug: movieSlug,
+        title: movieTitle,
+        posterUrl,
+        episodeName: episode.name,
+        episodeSlug: episode.slug,
+        progressSeconds: time,
+        durationSeconds: length,
+      });
+      lastSavedTime = time;
+      lastSavedAt = performance.now();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden) {
+        saveYtProgress();
+        ytPlayerRef.current?.pauseVideo();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", saveYtProgress);
+
+    void loadYouTubeIframeApi()
+      .then((YT) => {
+        if (cancelled || !ytHostRef.current) return;
+        ytHostRef.current.innerHTML = "";
+        const mountEl = document.createElement("div");
+        mountEl.className = "w-full h-full";
+        ytHostRef.current.appendChild(mountEl);
+
+        const player = new YT.Player(mountEl, {
+          width: "100%",
+          height: "100%",
+          videoId: episode.youtubeVideoId!,
+          playerVars: {
+            autoplay: 0,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
+            iv_load_policy: 3,
+            modestbranding: 1,
+            playsinline: 1,
+            rel: 0,
+            origin: window.location.origin,
+          },
+          events: {
+            onReady: () => {
+              if (cancelled) return;
+              const settings = getPlayerSettings();
+              const vol = settings.volume ?? 1;
+              player.setVolume(Math.round(vol * 100));
+              player.setPlaybackRate(settings.playbackSpeed ?? 1);
+              const total = player.getDuration();
+              if (total > 0) setDuration(total);
+
+              const savedProg = getEpisodeProgress(movieSlug, episode.slug);
+              if (savedProg > 10) {
+                player.seekTo(savedProg, true);
+                setCurrentTime(Math.floor(savedProg));
+              }
+
+              pollTimer = setInterval(() => {
+                if (cancelled || document.hidden) return;
+                const cur = player.getCurrentTime();
+                const dur = player.getDuration();
+                if (Number.isFinite(dur) && dur > 0) setDuration(dur);
+                if (Number.isFinite(cur)) setCurrentTime(Math.floor(cur));
+                if (hasPlayed && performance.now() - lastSavedAt >= PROGRESS_SAVE_INTERVAL_MS) {
+                  saveYtProgress();
+                }
+              }, 500);
+            },
+            onStateChange: (event) => {
+              if (cancelled) return;
+              if (event.data === 1) {
+                hasPlayed = true;
+                setYtHasStarted(true);
+                setYtDirectTapNeeded(false);
+                setIsPlaying(true);
+                setIsBuffering(false);
+                const total = player.getDuration();
+                if (total > 0) setDuration(total);
+              } else if (event.data === 2) {
+                setIsPlaying(false);
+                setIsBuffering(false);
+                setShowControls(true);
+                saveYtProgress();
+              } else if (event.data === 3) {
+                setIsBuffering(true);
+              } else if (event.data === 0) {
+                setIsPlaying(false);
+                setIsBuffering(false);
+                saveYtProgress();
+                if (hasNextEp || nextMovie) {
+                  startNextCountdown();
+                } else if (onNextEpisode) {
+                  onNextEpisode();
+                }
+              }
+            },
+            onError: (event) => {
+              if (cancelled) return;
+              if (event.data === 101 || event.data === 150 || event.data === 100) {
+                setYtError("Chủ sở hữu video không cho phép phát nhúng ngoài YouTube.");
+              } else {
+                setYtError("Không thể tải trình phát YouTube lúc này.");
+              }
+              setIsBuffering(false);
+            },
+          },
+        });
+
+        ytPlayerRef.current = player;
+      })
+      .catch(() => {
+        if (!cancelled) setYtError("Không thể kết nối trình phát YouTube.");
+      });
+
+    return () => {
+      cancelled = true;
+      saveYtProgress();
+      if (pollTimer) clearInterval(pollTimer);
+      if (ytPlayCheckTimerRef.current) {
+        clearTimeout(ytPlayCheckTimerRef.current);
+        ytPlayCheckTimerRef.current = null;
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", saveYtProgress);
+      try {
+        ytPlayerRef.current?.destroy();
+      } catch {
+        // Ignore cleanup errors from detached iframe
+      }
+      ytPlayerRef.current = null;
+    };
+  }, [
+    isYoutube,
+    episode.youtubeVideoId,
+    episode.slug,
+    episode.name,
+    movieSlug,
+    movieTitle,
+    posterUrl,
+    hasNextEp,
+    nextMovie,
+    onNextEpisode,
+    startNextCountdown,
+  ]);
 
   // Khôi phục mức âm lượng đã lưu
   useEffect(() => {
+    if (isYoutube) {
+      if (isMuted) ytPlayerRef.current?.mute();
+      else {
+        ytPlayerRef.current?.unMute();
+        ytPlayerRef.current?.setVolume(Math.round(volume * 100));
+      }
+      return;
+    }
     if (videoRef.current) {
       videoRef.current.volume = volume;
     }
-  }, [volume]);
+  }, [volume, isMuted, isYoutube]);
 
   useEffect(() => {
+    if (isYoutube) {
+      ytPlayerRef.current?.setPlaybackRate(playbackSpeed);
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     video.defaultPlaybackRate = playbackSpeed;
     video.playbackRate = playbackSpeed;
-  }, [playbackSpeed]);
+  }, [playbackSpeed, isYoutube]);
 
   useEffect(() => () => {
     if (customSubtitleUrl) URL.revokeObjectURL(customSubtitleUrl);
@@ -534,8 +833,24 @@ export default function CinePlayer({
     return () => clearInterval(intervalId);
   }, [ambientGlow, isPlaying, isBuffering, isPageVisible]);
 
-  // Điều khiển Play/Pause đồng bộ với video element
+  // Điều khiển Play/Pause đồng bộ với video element hoặc YouTube player
   const togglePlay = useCallback(() => {
+    if (isYoutube) {
+      const player = ytPlayerRef.current;
+      if (!player) return;
+      if (isPlaying) {
+        player.pauseVideo();
+      } else {
+        player.playVideo();
+        if (!ytHasStarted) {
+          if (ytPlayCheckTimerRef.current) clearTimeout(ytPlayCheckTimerRef.current);
+          ytPlayCheckTimerRef.current = setTimeout(() => {
+            setYtDirectTapNeeded(true);
+          }, 900);
+        }
+      }
+      return;
+    }
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -546,17 +861,12 @@ export default function CinePlayer({
     } else {
       video.pause();
     }
-  }, [audioBoost, initAudioBooster]);
+  }, [isYoutube, isPlaying, ytHasStarted, audioBoost, initAudioBooster]);
 
   const skipTime = useCallback((amount: number) => {
-    const video = videoRef.current;
-    if (!video) return;
-    const maxDur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration;
-    const rawTarget = video.currentTime + amount;
-    const target = maxDur > 0 ? Math.max(0, Math.min(maxDur, rawTarget)) : Math.max(0, rawTarget);
-    video.currentTime = target;
-    setCurrentTime(Math.floor(target));
-  }, [duration]);
+    const target = getMediaTime() + amount;
+    seekMediaTo(target);
+  }, [getMediaTime, seekMediaTo]);
 
   const toggleFullscreen = useCallback(async () => {
     const container = containerRef.current;
@@ -656,8 +966,14 @@ export default function CinePlayer({
         case "m":
           e.preventDefault();
           setIsMuted((prev) => {
-            if (videoRef.current) videoRef.current.muted = !prev;
-            return !prev;
+            const next = !prev;
+            if (isYoutube) {
+              if (next) ytPlayerRef.current?.mute();
+              else ytPlayerRef.current?.unMute();
+            } else if (videoRef.current) {
+              videoRef.current.muted = next;
+            }
+            return next;
           });
           break;
         case "j":
@@ -693,6 +1009,7 @@ export default function CinePlayer({
     toggleFullscreen,
     skipTime,
     seekSeconds,
+    isYoutube,
     toggleAudioBoost,
     ambientGlow,
     updateSettings,
@@ -827,75 +1144,101 @@ export default function CinePlayer({
           />
         )}
 
-        {/* Video Element */}
-        <video
-          ref={videoRef}
-          playsInline
-          preload="metadata"
-          poster={posterUrl}
-          onPlay={() => {
-            if (audioBoost) initAudioBooster();
-            const ctx = audioCtxRef.current;
-            if (ctx) void ctx.resume().catch(() => {});
-            setIsPlaying(true);
-          }}
-          onPause={() => {
-            const ctx = audioCtxRef.current;
-            if (ctx?.state === "running") void ctx.suspend().catch(() => {});
-            setIsPlaying(false);
-            setIsBuffering(false);
-            setShowControls(true);
-          }}
-          onWaiting={() => setIsBuffering(true)}
-          onPlaying={() => {
-            setIsPlaying(true);
-            setIsBuffering(false);
-          }}
-          onTimeUpdate={() => {
-            if (videoRef.current) {
-              const cur = videoRef.current.currentTime;
-              const dur = videoRef.current.duration;
-              const displayedTime = Math.floor(cur);
-              if (displayedTime !== currentTime) setCurrentTime(displayedTime);
-
-              // Tự động bỏ qua kết thúc (Auto-skip Outro) nếu được bật
-              if (
-                autoSkipOutro &&
-                dur > 180 &&
-                cur >= dur - outroDuration &&
-                !hasAutoSkippedOutroRef.current &&
-                (hasNextEp || nextMovie)
-              ) {
-                hasAutoSkippedOutroRef.current = true;
-                showToast("Tự động chuyển tiếp khi hết nội dung chính");
-                startNextCountdown();
-              }
-            }
-          }}
-          onLoadedMetadata={() => {
-            if (videoRef.current) setDuration(videoRef.current.duration);
-          }}
-          onEnded={() => {
-            setIsPlaying(false);
-            if (hasNextEp || nextMovie) {
-              startNextCountdown();
-            } else if (onNextEpisode) {
-              onNextEpisode();
-            }
-          }}
-          className={`relative w-full h-full z-10 ${
-            fitMode === "cover" ? "object-cover" : "object-contain"
-          }`}
-        >
-          {customSubtitleUrl && (
-            <track
-              kind="subtitles"
-              label="Phụ đề tải lên"
-              src={customSubtitleUrl}
-              default
+        {/* Video Element hoặc YouTube IFrame Player */}
+        {isYoutube ? (
+          <div className="relative w-full h-full z-10 bg-black">
+            <div ref={ytHostRef} className="w-full h-full" />
+            {/* Lớp bắt cử chỉ chạm đúp tua ±seekSeconds và click điều khiển */}
+            <div
+              className={`absolute inset-0 z-15 ${
+                ytDirectTapNeeded || ytError ? "pointer-events-none" : "pointer-events-auto"
+              }`}
             />
-          )}
-        </video>
+            {ytError && (
+              <div className="controls-interactive absolute inset-0 z-30 bg-black/90 flex flex-col items-center justify-center p-4 text-center gap-3">
+                <p className="text-xs sm:text-sm font-semibold text-zinc-200 max-w-md">{ytError}</p>
+                <a
+                  href={episode.streamUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-lg transition-colors"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Mở trên YouTube
+                </a>
+              </div>
+            )}
+          </div>
+        ) : (
+          <video
+            ref={videoRef}
+            playsInline
+            preload="metadata"
+            poster={posterUrl}
+            onPlay={() => {
+              if (audioBoost) initAudioBooster();
+              const ctx = audioCtxRef.current;
+              if (ctx) void ctx.resume().catch(() => {});
+              setIsPlaying(true);
+            }}
+            onPause={() => {
+              const ctx = audioCtxRef.current;
+              if (ctx?.state === "running") void ctx.suspend().catch(() => {});
+              setIsPlaying(false);
+              setIsBuffering(false);
+              setShowControls(true);
+            }}
+            onWaiting={() => setIsBuffering(true)}
+            onPlaying={() => {
+              setIsPlaying(true);
+              setIsBuffering(false);
+            }}
+            onTimeUpdate={() => {
+              if (videoRef.current) {
+                const cur = videoRef.current.currentTime;
+                const dur = videoRef.current.duration;
+                const displayedTime = Math.floor(cur);
+                if (displayedTime !== currentTime) setCurrentTime(displayedTime);
+
+                // Tự động bỏ qua kết thúc (Auto-skip Outro) nếu được bật
+                if (
+                  autoSkipOutro &&
+                  dur > 180 &&
+                  cur >= dur - outroDuration &&
+                  !hasAutoSkippedOutroRef.current &&
+                  (hasNextEp || nextMovie)
+                ) {
+                  hasAutoSkippedOutroRef.current = true;
+                  showToast("Tự động chuyển tiếp khi hết nội dung chính");
+                  startNextCountdown();
+                }
+              }
+            }}
+            onLoadedMetadata={() => {
+              if (videoRef.current) setDuration(videoRef.current.duration);
+            }}
+            onEnded={() => {
+              setIsPlaying(false);
+              if (hasNextEp || nextMovie) {
+                startNextCountdown();
+              } else if (onNextEpisode) {
+                onNextEpisode();
+              }
+            }}
+            className={`relative w-full h-full z-10 ${
+              fitMode === "cover" ? "object-cover" : "object-contain"
+            }`}
+          >
+            {customSubtitleUrl && (
+              <track
+                kind="subtitles"
+                label="Phụ đề tải lên"
+                src={customSubtitleUrl}
+                default
+              />
+            )}
+          </video>
+        )}
 
         {/* Hiệu ứng gợn sóng khi chạm đúp (Double-Tap Ripple 15s) */}
         {doubleTapFeedback?.side === "left" && (
@@ -1074,13 +1417,25 @@ export default function CinePlayer({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {audioBoost && (
+            {isYoutube && (
+              <a
+                href={episode.streamUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2.5 py-1 rounded-full bg-red-600/25 hover:bg-red-600/40 text-red-200 border border-red-400/30 transition-colors"
+                title="Mở video gốc trên YouTube"
+              >
+                <ExternalLink className="w-3 h-3" />
+                <span>YouTube</span>
+              </a>
+            )}
+            {!isYoutube && audioBoost && (
               <span className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/30">
                 <Zap className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-amber-300" />
                 <span className="hidden sm:inline">Audio Boost</span> 180%
               </span>
             )}
-            {ambientGlow && (
+            {!isYoutube && ambientGlow && (
               <span className="hidden sm:flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-400/30">
                 <Sparkles className="w-3 h-3" />
                 Ambient ON
@@ -1090,7 +1445,7 @@ export default function CinePlayer({
         </div>
 
         {/* Center Big Play Button (Khi dừng phát) */}
-        {!isPlaying && !showNextOverlay && (
+        {!isPlaying && !showNextOverlay && !ytDirectTapNeeded && !ytError && (
           <div className="absolute inset-0 flex items-center justify-center z-20 bg-black/30 pointer-events-none">
             <button
               type="button"
@@ -1123,8 +1478,7 @@ export default function CinePlayer({
               value={currentTime}
               onChange={(e) => {
                 const val = Number(e.target.value);
-                setCurrentTime(val);
-                if (videoRef.current) videoRef.current.currentTime = val;
+                seekMediaTo(val);
               }}
               className="w-full h-1 group-hover/scrubber:h-2 bg-zinc-700/80 rounded-lg appearance-none cursor-pointer accent-red-600 transition-all"
             />
@@ -1196,8 +1550,14 @@ export default function CinePlayer({
               <div className="hidden sm:flex items-center gap-1.5 group/vol">
                 <button
                   onClick={() => {
-                    setIsMuted(!isMuted);
-                    if (videoRef.current) videoRef.current.muted = !isMuted;
+                    const nextMuted = !isMuted;
+                    setIsMuted(nextMuted);
+                    if (isYoutube) {
+                      if (nextMuted) ytPlayerRef.current?.mute();
+                      else ytPlayerRef.current?.unMute();
+                    } else if (videoRef.current) {
+                      videoRef.current.muted = nextMuted;
+                    }
                   }}
                   className="inline-flex min-w-9 min-h-9 items-center justify-center p-1.5 hover:text-red-400 transition-colors cursor-pointer"
                   title="Âm lượng (M)"
@@ -1218,7 +1578,10 @@ export default function CinePlayer({
                     const val = Number(e.target.value);
                     setIsMuted(false);
                     updateSettings({ volume: val });
-                    if (videoRef.current) {
+                    if (isYoutube) {
+                      ytPlayerRef.current?.unMute();
+                      ytPlayerRef.current?.setVolume(Math.round(val * 100));
+                    } else if (videoRef.current) {
                       videoRef.current.volume = val;
                       videoRef.current.muted = false;
                     }
@@ -1234,46 +1597,50 @@ export default function CinePlayer({
             </div>
 
             <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-              {/* Nút Audio Boost (Desktop) */}
-              <button
-                onClick={toggleAudioBoost}
-                className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  audioBoost
-                    ? "bg-amber-500 text-black shadow-lg shadow-amber-500/30"
-                    : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300"
-                }`}
-                title="Kích âm lượng lên 180% & làm rõ giọng nói (Phím B)"
-              >
-                <Zap className="w-3.5 h-3.5 fill-current" />
-                <span className="hidden md:inline">Audio Boost</span>
-              </button>
+              {!isYoutube && (
+                <>
+                  {/* Nút Audio Boost (Desktop) */}
+                  <button
+                    onClick={toggleAudioBoost}
+                    className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      audioBoost
+                        ? "bg-amber-500 text-black shadow-lg shadow-amber-500/30"
+                        : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-300"
+                    }`}
+                    title="Kích âm lượng lên 180% & làm rõ giọng nói (Phím B)"
+                  >
+                    <Zap className="w-3.5 h-3.5 fill-current" />
+                    <span className="hidden md:inline">Audio Boost</span>
+                  </button>
 
-              {/* Nút Ambient Glow (Desktop) */}
-              <button
-                onClick={() => {
-                  updateSettings({ ambientGlow: !ambientGlow });
-                }}
-                className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  ambientGlow
-                    ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/40"
-                    : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-400"
-                }`}
-                title="Bật/Tắt Hào Quang Ambient Glow (Phím G)"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Ambient</span>
-              </button>
+                  {/* Nút Ambient Glow (Desktop) */}
+                  <button
+                    onClick={() => {
+                      updateSettings({ ambientGlow: !ambientGlow });
+                    }}
+                    className={`hidden sm:flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      ambientGlow
+                        ? "bg-cyan-500/20 text-cyan-300 border border-cyan-400/40"
+                        : "bg-zinc-800/80 hover:bg-zinc-700 text-zinc-400"
+                    }`}
+                    title="Bật/Tắt Hào Quang Ambient Glow (Phím G)"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span className="hidden md:inline">Ambient</span>
+                  </button>
 
-              {/* Nút Picture-in-Picture (Cửa sổ nổi thu nhỏ) */}
-              {isPipSupported && (
-                <button
-                  onClick={togglePip}
-                  className="inline-flex min-w-8 min-h-8 sm:min-w-9 sm:min-h-9 items-center justify-center p-1.5 hover:text-red-400 transition-colors cursor-pointer"
-                  title="Cửa sổ thu nhỏ (Picture-in-Picture)"
-                  aria-label="Cửa sổ thu nhỏ"
-                >
-                  <PictureInPicture2 className="w-4 h-4" />
-                </button>
+                  {/* Nút Picture-in-Picture (Cửa sổ nổi thu nhỏ) */}
+                  {isPipSupported && (
+                    <button
+                      onClick={togglePip}
+                      className="inline-flex min-w-8 min-h-8 sm:min-w-9 sm:min-h-9 items-center justify-center p-1.5 hover:text-red-400 transition-colors cursor-pointer"
+                      title="Cửa sổ thu nhỏ (Picture-in-Picture)"
+                      aria-label="Cửa sổ thu nhỏ"
+                    >
+                      <PictureInPicture2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </>
               )}
 
               {/* Nút Menu Cài đặt Chuyên Nghiệp */}
