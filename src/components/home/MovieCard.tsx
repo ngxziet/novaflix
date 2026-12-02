@@ -10,13 +10,11 @@ import { isFavorite, toggleFavorite } from "@/lib/storage";
 interface MovieCardProps {
   movie: MovieItem;
   priority?: boolean;
-  variant?: "portrait" | "landscape";
 }
 
-function MovieCardComponent({ movie, priority = false, variant = "portrait" }: MovieCardProps) {
+function MovieCardComponent({ movie, priority = false }: MovieCardProps) {
   const [imgSrc, setImgSrc] = useState(movie.posterUrl);
   const [saved, setSaved] = useState(false);
-  const isYoutubeThumb = imgSrc.includes("i.ytimg.com");
 
   useEffect(() => {
     setImgSrc(movie.posterUrl);
@@ -41,56 +39,21 @@ function MovieCardComponent({ movie, priority = false, variant = "portrait" }: M
 
   return (
     <div className="group relative rounded-xl overflow-hidden bg-zinc-900/80 border border-white/5 hover:border-red-500/40 transition-transform duration-200 hover:-translate-y-1 flex flex-col h-full transform-gpu will-change-transform shadow-md">
-      <Link
-        href={`/movie/${movie.slug}`}
-        className={`relative w-full overflow-hidden block bg-zinc-950 ${
-          variant === "landscape" ? "aspect-video" : "aspect-[2/3]"
-        }`}
-      >
-        {variant === "portrait" && isYoutubeThumb ? (
-          <>
-            <Image
-              src={imgSrc}
-              alt=""
-              aria-hidden="true"
-              fill
-              loading={priority ? undefined : "lazy"}
-              sizes="(max-width: 640px) 320px, 480px"
-              className="object-cover scale-110 blur-xl opacity-45 pointer-events-none"
-            />
-            <Image
-              src={imgSrc}
-              alt={movie.title}
-              fill
-              loading={priority ? undefined : "lazy"}
-              decoding="async"
-              sizes="(max-width: 640px) 384px, 640px"
-              priority={priority}
-              className="relative z-1 object-contain transition-transform duration-300 group-hover:scale-105"
-              onError={() => {
-                setImgSrc("https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=600");
-              }}
-            />
-          </>
-        ) : (
-          <Image
-            src={imgSrc}
-            alt={movie.title}
-            fill
-            loading={priority ? undefined : "lazy"}
-            decoding="async"
-            sizes={
-              variant === "landscape"
-                ? "(max-width: 640px) 320px, (max-width: 1024px) 420px, 640px"
-                : "(max-width: 640px) 240px, (max-width: 1024px) 320px, 384px"
-            }
-            priority={priority}
-            className="object-cover transition-transform duration-300 group-hover:scale-105"
-            onError={() => {
-              setImgSrc("https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=600");
-            }}
-          />
-        )}
+      <Link href={`/movie/${movie.slug}`} className="relative aspect-[2/3] w-full overflow-hidden block bg-zinc-950">
+        {/* Poster Image tối ưu kích thước và tải bất đồng bộ */}
+        <Image
+          src={imgSrc}
+          alt={movie.title}
+          fill
+          loading={priority ? undefined : "lazy"}
+          decoding="async"
+          sizes="(max-width: 640px) 160px, (max-width: 1024px) 200px, 220px"
+          priority={priority}
+          className="object-cover transition-transform duration-300 group-hover:scale-105"
+          onError={() => {
+            setImgSrc("https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?q=80&w=600");
+          }}
+        />
 
         {/* Gradient Shadow Overlay nhẹ */}
         <div className="absolute inset-0 bg-gradient-to-t from-[#07080b] via-transparent to-black/20 opacity-80 pointer-events-none" />

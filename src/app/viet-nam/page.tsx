@@ -132,19 +132,9 @@ export default async function VietnamVaultPage({ searchParams }: PageProps) {
           </Link>
         </div>
       ) : (
-        <div
-          className={
-            activeTab === "show"
-              ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4"
-              : "grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4"
-          }
-        >
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3 sm:gap-4">
           {movies.map((movie) => (
-            <MovieCard
-              key={movie.id}
-              movie={movie}
-              variant={activeTab === "show" ? "landscape" : "portrait"}
-            />
+            <MovieCard key={movie.id} movie={movie} />
           ))}
         </div>
       )}
