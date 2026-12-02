@@ -142,14 +142,34 @@ export default function SearchModal() {
                   onClick={() => setIsOpen(false)}
                   className="group rounded-xl overflow-hidden bg-zinc-900 border border-white/5 hover:border-red-500/40 transition-all flex flex-col"
                 >
-                  <Link href={`/movie/${movie.slug}`} className="relative aspect-[2/3] w-full block overflow-hidden">
-                    <Image
-                      src={movie.posterUrl}
-                      alt={movie.title}
-                      fill
-                      sizes="(max-width: 640px) 140px, 180px"
-                      className="object-cover group-hover:scale-105 transition-transform"
-                    />
+                  <Link href={`/movie/${movie.slug}`} className="relative aspect-[2/3] w-full block overflow-hidden bg-zinc-950">
+                    {movie.posterUrl.includes("i.ytimg.com") ? (
+                      <>
+                        <Image
+                          src={movie.posterUrl}
+                          alt=""
+                          aria-hidden="true"
+                          fill
+                          sizes="320px"
+                          className="object-cover scale-110 blur-xl opacity-45 pointer-events-none"
+                        />
+                        <Image
+                          src={movie.posterUrl}
+                          alt={movie.title}
+                          fill
+                          sizes="(max-width: 640px) 320px, 480px"
+                          className="relative z-1 object-contain group-hover:scale-105 transition-transform"
+                        />
+                      </>
+                    ) : (
+                      <Image
+                        src={movie.posterUrl}
+                        alt={movie.title}
+                        fill
+                        sizes="(max-width: 640px) 240px, 320px"
+                        className="object-cover group-hover:scale-105 transition-transform"
+                      />
+                    )}
                     <div className="absolute top-1.5 left-1.5">
                       <span className="text-[9px] font-black px-1.5 py-0.5 rounded bg-red-600 text-white uppercase">
                         {movie.quality || "1080p"}

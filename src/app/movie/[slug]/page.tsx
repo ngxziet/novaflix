@@ -20,6 +20,7 @@ export default async function MovieDetailPage({ params }: PageProps) {
   const firstServer = movie.episodes[0];
   const firstEpisode = firstServer?.serverData[0];
   const watchHref = `/watch/${movie.slug}${firstEpisode ? `?ep=${firstEpisode.slug}` : ""}`;
+  const isYoutubeShow = movie.posterUrl.includes("i.ytimg.com");
 
   return (
     <div className="min-h-screen pb-20">
@@ -39,13 +40,14 @@ export default async function MovieDetailPage({ params }: PageProps) {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 -mt-44 relative z-20">
         <div className="flex flex-col md:flex-row gap-8 items-start">
           {/* Poster Column */}
-          <div className="w-48 sm:w-60 md:w-72 flex-shrink-0 mx-auto md:mx-0">
-            <div className="relative aspect-[2/3] rounded-2xl overflow-hidden shadow-2xl border border-white/10 glow-red">
+          <div className={isYoutubeShow ? "w-full sm:w-80 md:w-96 flex-shrink-0 mx-auto md:mx-0" : "w-48 sm:w-60 md:w-72 flex-shrink-0 mx-auto md:mx-0"}>
+            <div className={`relative rounded-2xl overflow-hidden shadow-2xl border border-white/10 glow-red bg-zinc-950 ${isYoutubeShow ? "aspect-video" : "aspect-[2/3]"}`}>
               <Image
                 src={movie.posterUrl}
                 alt={movie.title}
                 fill
                 priority
+                sizes={isYoutubeShow ? "(max-width: 768px) 100vw, 480px" : "(max-width: 768px) 240px, 320px"}
                 className="object-cover"
               />
               <div className="absolute top-3 left-3">
@@ -165,6 +167,7 @@ export default async function MovieDetailPage({ params }: PageProps) {
           <MediaRow
             title="Tác Phẩm Tương Tự Bạn Sẽ Thích"
             movies={movie.similarMovies}
+            cardVariant={isYoutubeShow ? "landscape" : "portrait"}
           />
         </div>
       )}

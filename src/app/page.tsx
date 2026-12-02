@@ -83,6 +83,7 @@ export default async function HomePage() {
         subtitle="Gia Đình Haha, 2 Ngày 1 Đêm, Anh Trai Vượt Ngàn Chông Gai, Say Hi, Running Man VN..."
         movies={vietnameseShows.slice(0, 18)}
         viewAllHref="/viet-nam?tab=show"
+        cardVariant="landscape"
       />
 
       {/* Row: Phim Việt Nam Tuyển Chọn */}

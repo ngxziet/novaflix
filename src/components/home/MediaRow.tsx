@@ -11,9 +11,16 @@ interface MediaRowProps {
   subtitle?: string;
   movies: MovieItem[];
   viewAllHref?: string;
+  cardVariant?: "portrait" | "landscape";
 }
 
-function MediaRowComponent({ title, subtitle, movies, viewAllHref }: MediaRowProps) {
+function MediaRowComponent({
+  title,
+  subtitle,
+  movies,
+  viewAllHref,
+  cardVariant = "portrait",
+}: MediaRowProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const handleScroll = (direction: "left" | "right") => {
@@ -73,9 +80,13 @@ function MediaRowComponent({ title, subtitle, movies, viewAllHref }: MediaRowPro
           {movies.map((movie) => (
             <div
               key={movie.id}
-              className="w-[145px] sm:w-[175px] md:w-[200px] flex-shrink-0"
+              className={
+                cardVariant === "landscape"
+                  ? "w-[240px] sm:w-[280px] md:w-[310px] flex-shrink-0"
+                  : "w-[145px] sm:w-[175px] md:w-[200px] flex-shrink-0"
+              }
             >
-              <MovieCard movie={movie} />
+              <MovieCard movie={movie} variant={cardVariant} />
             </div>
           ))}
         </div>
